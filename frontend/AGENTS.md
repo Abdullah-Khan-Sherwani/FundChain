@@ -1,18 +1,14 @@
-# frontend/AGENTS.md
+# AGENTS.md — `frontend/`
 
-Guidelines for the `frontend/` React + Vite + ethers.js (v6) SPA.
+Scoped guidelines for the FundChain v2 React + Vite + ethers.js frontend.
 
-## Scope & Architecture
-- Pure client-side SPA with **no backend server**; all reads and writes go through MetaMask (`window.ethereum`) and `ethers.js` v6.
-- Keep all frontend code inside `frontend/`. Do not modify root Hardhat contracts, tests, or deployment scripts from here.
-- `src/contracts/abis.ts` is the single source of truth for contract ABIs (`MockStablecoin`, `CampaignFactory`, `Campaign`). Keep it aligned with Solidity interfaces.
-- `src/contracts/config.tsx` reads `VITE_FACTORY_ADDRESS` and `VITE_TOKEN_ADDRESS` from `import.meta.env`, with runtime overrides persisted in `localStorage`.
+## Stack & Structure
+- **Framework:** React 18 + Vite 5 + JavaScript (`.jsx` / `.js`), `ethers` v6.
+- **No TypeScript, no backend:** All state is read from and written directly to Ethereum/Hardhat/Sepolia via MetaMask (`window.ethereum`).
+- **Routing:** History API SPA routing (`src/lib/router.js`) paired with `vercel.json` rewrites.
 
 ## Conventions
-- TypeScript `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`.
-- Keep UI simple and dependency-free (plain CSS in `src/styles.css`, hash routing via `src/lib/useHashRoute.ts`).
-- Decode contract custom errors and wallet rejections in `src/lib/errors.ts` so users see readable messages.
-- Never commit `.env`, secrets, or `node_modules/`. Only `.env.example` belongs in git.
-
-## Verification
-- Run `npm run build` (`tsc --noEmit && vite build`) inside `frontend/` after edits and confirm zero errors.
+- Keep ABIs in `src/contracts/abis.js` strictly aligned with the v2.0 `CampaignFactory`, `Campaign`, and `MockStablecoin` contract interfaces.
+- Never hardcode deployed addresses or secrets; read defaults from `import.meta.env` (`VITE_FACTORY_ADDRESS`, `VITE_TOKEN_ADDRESS`, `VITE_CHAIN_ID`) and allow runtime overrides via `SettingsModal`.
+- Use `parseContractError` (`src/lib/errors.js`) for all contract error feedback.
+- Verify `npm run build` passes with 0 errors before committing.

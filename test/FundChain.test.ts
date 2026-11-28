@@ -8,6 +8,8 @@ describe("FundChain", function () {
   const ONE_DAY = 86400;
   const SEVEN_DAYS = 7 * ONE_DAY;
   const parseFUSD = (n: string | number) => ethers.parseUnits(String(n), 18);
+  const PROOF_HASH = ethers.keccak256(ethers.toUtf8Bytes("ipfs://proof-doc"));
+  const DEFAULT_DESC = "Community-funded solar microgrid deployment";
 
   let token: MockStablecoin;
   let factory: CampaignFactory;
@@ -39,7 +41,7 @@ describe("FundChain", function () {
     const deadline = (await time.latest()) + duration;
     const tx = await factory
       .connect(creator)
-      .createCampaign("Solar Microgrid", goal, deadline, descriptions, percentages);
+      .createCampaign("Solar Microgrid", DEFAULT_DESC, goal, deadline, descriptions, percentages);
     const receipt = await tx.wait();
     const event = receipt!.logs
       .map((log) => {
@@ -94,7 +96,14 @@ describe("FundChain", function () {
       await expect(
         factory
           .connect(alice)
-          .createCampaign("Clean Water", parseFUSD(2000), deadline2, ["Phase 1", "Phase 2"], [40, 60])
+          .createCampaign(
+            "Clean Water",
+            "Borehole well",
+            parseFUSD(2000),
+            deadline2,
+            ["Phase 1", "Phase 2"],
+            [40, 60]
+          )
       ).to.emit(factory, "CampaignCreated");
 
       expect(await factory.getCampaignCount()).to.equal(2);
@@ -105,6 +114,8 @@ describe("FundChain", function () {
       const c2 = await ethers.getContractAt("Campaign", list[1]);
       expect(await c1.creator()).to.equal(creator.address);
       expect(await c2.creator()).to.equal(alice.address);
+      expect(await c1.description()).to.equal(DEFAULT_DESC);
+      expect(await c2.description()).to.equal("Borehole well");
       expect(await c1.goal()).to.equal(parseFUSD(1000));
       expect(await c2.goal()).to.equal(parseFUSD(2000));
     });
@@ -114,24 +125,25 @@ describe("FundChain", function () {
       const Campaign = await ethers.getContractFactory("Campaign");
 
       await expect(
-        factory.createCampaign("Test", 0, future, ["A", "B"], [50, 50])
+        factory.createCampaign("Test", DEFAULT_DESC, 0, future, ["A", "B"], [50, 50])
       ).to.be.revertedWithCustomError(Campaign, "InvalidGoal");
 
       await expect(
-        factory.createCampaign("Test", parseFUSD(100), await time.latest(), ["A", "B"], [50, 50])
+        factory.createCampaign("Test", DEFAULT_DESC, parseFUSD(100), await time.latest(), ["A", "B"], [50, 50])
       ).to.be.revertedWithCustomError(Campaign, "InvalidDeadline");
 
       await expect(
-        factory.createCampaign("", parseFUSD(100), future, ["A", "B"], [50, 50])
+        factory.createCampaign("", DEFAULT_DESC, parseFUSD(100), future, ["A", "B"], [50, 50])
       ).to.be.revertedWithCustomError(Campaign, "EmptyTitle");
 
       await expect(
-        factory.createCampaign("Test", parseFUSD(100), future, ["A"], [100])
+        factory.createCampaign("Test", DEFAULT_DESC, parseFUSD(100), future, ["A"], [100])
       ).to.be.revertedWithCustomError(Campaign, "InvalidMilestoneCount");
 
       await expect(
         factory.createCampaign(
           "Test",
+          DEFAULT_DESC,
           parseFUSD(100),
           future,
           ["1", "2", "3", "4", "5", "6"],
@@ -140,21 +152,21 @@ describe("FundChain", function () {
       ).to.be.revertedWithCustomError(Campaign, "InvalidMilestoneCount");
 
       await expect(
-        factory.createCampaign("Test", parseFUSD(100), future, ["A", "B"], [50])
+        factory.createCampaign("Test", DEFAULT_DESC, parseFUSD(100), future, ["A", "B"], [50])
       ).to.be.revertedWithCustomError(Campaign, "LengthMismatch");
 
       await expect(
-        factory.createCampaign("Test", parseFUSD(100), future, ["A", "B"], [0, 100])
+        factory.createCampaign("Test", DEFAULT_DESC, parseFUSD(100), future, ["A", "B"], [0, 100])
       ).to.be.revertedWithCustomError(Campaign, "InvalidPercentage");
 
       await expect(
-        factory.createCampaign("Test", parseFUSD(100), future, ["A", "B"], [40, 50])
+        factory.createCampaign("Test", DEFAULT_DESC, parseFUSD(100), future, ["A", "B"], [40, 50])
       ).to.be.revertedWithCustomError(Campaign, "InvalidPercentageSum");
     });
   });
 
   describe("Pledging & Failed Campaign Refunds", function () {
-    it("accepts pledges, updates summary, and rejects zero or post-deadline pledges", async function () {
+    it("accepts pledges, tracks contributorCount without double-counting, and rejects post-deadline pledges", async function () {
       const campaign = await createDefaultCampaign();
 
       await expect(campaign.connect(alice).pledge(0)).to.be.revertedWithCustomError(
@@ -162,16 +174,20 @@ describe("FundChain", function () {
         "ZeroAmount"
       );
 
-      await pledgeAs(campaign, alice, parseFUSD(400));
+      await pledgeAs(campaign, alice, parseFUSD(250));
+      await pledgeAs(campaign, alice, parseFUSD(150));
       await pledgeAs(campaign, bob, parseFUSD(600));
 
       expect(await campaign.pledges(alice.address)).to.equal(parseFUSD(400));
+      expect(await campaign.contributorCount()).to.equal(2);
       expect(await campaign.totalPledged()).to.equal(parseFUSD(1000));
       expect(await campaign.currentState()).to.equal(0); // Funding
 
       const summary = await campaign.getSummary();
       expect(summary.title).to.equal("Solar Microgrid");
+      expect(summary.description).to.equal(DEFAULT_DESC);
       expect(summary.totalPledged).to.equal(parseFUSD(1000));
+      expect(summary.contributorCount).to.equal(2);
       expect(summary.milestoneCount).to.equal(3);
 
       await time.increase(15 * ONE_DAY);
@@ -197,10 +213,9 @@ describe("FundChain", function () {
       await time.increase(15 * ONE_DAY);
       expect(await campaign.currentState()).to.equal(1); // Failed
 
-      await expect(campaign.connect(creator).submitMilestone("ipfs://proof")).to.be.revertedWithCustomError(
-        campaign,
-        "CampaignNotActive"
-      );
+      await expect(
+        campaign.connect(creator).submitMilestone("ipfs://proof", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "CampaignNotActive");
 
       const aliceBefore = await token.balanceOf(alice.address);
       await expect(campaign.connect(alice).claimRefund())
@@ -224,7 +239,7 @@ describe("FundChain", function () {
       const campaign = await createDefaultCampaign(parseFUSD(1000));
       await pledgeAs(campaign, alice, parseFUSD(1000));
 
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
       expect(await campaign.currentState()).to.equal(2); // Active
 
       await token.connect(bob).approve(await campaign.getAddress(), parseFUSD(500));
@@ -240,18 +255,31 @@ describe("FundChain", function () {
       const campaign = await createDefaultCampaign(parseFUSD(1000));
       await pledgeAs(campaign, alice, parseFUSD(500));
 
-      await expect(campaign.connect(alice).submitMilestone("ipfs://m0")).to.be.revertedWithCustomError(
-        campaign,
-        "NotCreator"
-      );
-      await expect(campaign.connect(creator).submitMilestone("")).to.be.revertedWithCustomError(
-        campaign,
-        "EmptyProof"
-      );
-      await expect(campaign.connect(creator).submitMilestone("ipfs://m0")).to.be.revertedWithCustomError(
-        campaign,
-        "FundingNotEnded"
-      );
+      await expect(
+        campaign.connect(alice).submitMilestone("ipfs://m0", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "NotCreator");
+      await expect(
+        campaign.connect(creator).submitMilestone("", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "EmptyProof");
+      await expect(
+        campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "FundingNotEnded");
+    });
+
+    it("stores proof & proofHash and prevents overlapping milestone submissions", async function () {
+      const campaign = await createDefaultCampaign(parseFUSD(1000));
+      await pledgeAs(campaign, alice, parseFUSD(1000));
+
+      await expect(campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH))
+        .to.emit(campaign, "MilestoneSubmitted");
+
+      const milestones = await campaign.getMilestones();
+      expect(milestones[0].proof).to.equal("ipfs://m0");
+      expect(milestones[0].proofHash).to.equal(PROOF_HASH);
+
+      await expect(
+        campaign.connect(creator).submitMilestone("ipfs://m0-dup", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "VotingNotOpen");
     });
 
     it("enforces contributor-only, one-vote-per-milestone, weighted voting, and window bounds", async function () {
@@ -264,7 +292,7 @@ describe("FundChain", function () {
         "VotingNotOpen"
       );
 
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
 
       await expect(campaign.connect(outsider).vote(true)).to.be.revertedWithCustomError(
         campaign,
@@ -295,29 +323,56 @@ describe("FundChain", function () {
       );
 
       await expect(campaign.finalizeMilestone())
-        .to.emit(campaign, "MilestoneApproved")
-        .withArgs(0, parseFUSD(600), parseFUSD(400));
+        .to.emit(campaign, "MilestoneFinalized")
+        .withArgs(0, true);
     });
 
-    it("extends voting once when quorum is missed, then passes if quorum is met", async function () {
+    it("requires extendVoting() when quorum is missed, then passes if quorum is met", async function () {
       const campaign = await createDefaultCampaign(parseFUSD(1000));
       await pledgeAs(campaign, alice, parseFUSD(400));
       await pledgeAs(campaign, bob, parseFUSD(400));
       await pledgeAs(campaign, carol, parseFUSD(200));
 
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
       await campaign.connect(alice).vote(true); // 400 / 1000 = 40% < 50% quorum
 
+      await expect(campaign.extendVoting()).to.be.revertedWithCustomError(
+        campaign,
+        "VotingStillOpen"
+      );
+
       await time.increase(SEVEN_DAYS + 1);
-      await expect(campaign.finalizeMilestone()).to.emit(campaign, "VotingExtended");
+      await expect(campaign.finalizeMilestone()).to.be.revertedWithCustomError(
+        campaign,
+        "QuorumNotReachedCanExtend"
+      );
+
+      await expect(campaign.extendVoting()).to.emit(campaign, "VotingExtended");
+      const milestones = await campaign.getMilestones();
+      expect(milestones[0].extended).to.equal(true);
 
       // Bob votes during extension -> 800 / 1000 = 80% quorum
       await campaign.connect(bob).vote(true);
       await time.increase(SEVEN_DAYS + 1);
 
       await expect(campaign.finalizeMilestone())
-        .to.emit(campaign, "MilestoneApproved")
-        .withArgs(0, parseFUSD(800), 0);
+        .to.emit(campaign, "MilestoneFinalized")
+        .withArgs(0, true);
+    });
+
+    it("rejects extendVoting() when quorum was already reached", async function () {
+      const campaign = await createDefaultCampaign(parseFUSD(1000));
+      await pledgeAs(campaign, alice, parseFUSD(600));
+      await pledgeAs(campaign, bob, parseFUSD(400));
+
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
+      await campaign.connect(alice).vote(true); // 60% >= 50%
+      await time.increase(SEVEN_DAYS + 1);
+
+      await expect(campaign.extendVoting()).to.be.revertedWithCustomError(
+        campaign,
+        "QuorumAlreadyReached"
+      );
     });
 
     it("cancels campaign if quorum is still missed after the single extension", async function () {
@@ -325,15 +380,20 @@ describe("FundChain", function () {
       await pledgeAs(campaign, alice, parseFUSD(300));
       await pledgeAs(campaign, bob, parseFUSD(700));
 
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
       await campaign.connect(alice).vote(true); // 30% < 50%
 
       await time.increase(SEVEN_DAYS + 1);
-      await campaign.finalizeMilestone(); // extended once
+      await campaign.extendVoting();
 
       await time.increase(SEVEN_DAYS + 1);
+      await expect(campaign.extendVoting()).to.be.revertedWithCustomError(
+        campaign,
+        "VotingAlreadyExtended"
+      );
       await expect(campaign.finalizeMilestone())
-        .to.emit(campaign, "MilestoneFailed")
+        .to.emit(campaign, "MilestoneFinalized")
+        .withArgs(0, false)
         .and.to.emit(campaign, "CampaignCancelled")
         .withArgs(parseFUSD(1000));
 
@@ -345,12 +405,14 @@ describe("FundChain", function () {
       await pledgeAs(campaign, alice, parseFUSD(500));
       await pledgeAs(campaign, bob, parseFUSD(500));
 
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
       await campaign.connect(alice).vote(true);
       await campaign.connect(bob).vote(false);
 
       await time.increase(SEVEN_DAYS + 1);
-      await expect(campaign.finalizeMilestone()).to.emit(campaign, "MilestoneFailed");
+      await expect(campaign.finalizeMilestone())
+        .to.emit(campaign, "MilestoneFinalized")
+        .withArgs(0, false);
       expect(await campaign.currentState()).to.equal(4); // Cancelled
     });
   });
@@ -364,7 +426,7 @@ describe("FundChain", function () {
       const expected = [330n, 330n, 341n]; // 330 + 330 + 341 = 1001 (dust = 1)
 
       for (let i = 0; i < 3; i++) {
-        await campaign.connect(creator).submitMilestone(`ipfs://m${i}`);
+        await campaign.connect(creator).submitMilestone(`ipfs://m${i}`, PROOF_HASH);
         await campaign.connect(alice).vote(true);
         await time.increase(SEVEN_DAYS + 1);
         await campaign.finalizeMilestone();
@@ -380,17 +442,16 @@ describe("FundChain", function () {
       expect(await campaign.released()).to.equal(oddGoal);
       expect(await token.balanceOf(await campaign.getAddress())).to.equal(0);
 
-      await expect(campaign.connect(creator).submitMilestone("ipfs://extra")).to.be.revertedWithCustomError(
-        campaign,
-        "AllMilestonesSubmitted"
-      );
+      await expect(
+        campaign.connect(creator).submitMilestone("ipfs://extra", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "AllMilestonesSubmitted");
     });
 
     it("enforces withdrawal guards (creator only, approved only, sequential milestones)", async function () {
       const campaign = await createDefaultCampaign(parseFUSD(1000));
       await pledgeAs(campaign, alice, parseFUSD(1000));
 
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
       await expect(campaign.connect(creator).withdrawMilestone()).to.be.revertedWithCustomError(
         campaign,
         "MilestoneNotApproved"
@@ -404,10 +465,9 @@ describe("FundChain", function () {
         campaign,
         "NotCreator"
       );
-      await expect(campaign.connect(creator).submitMilestone("ipfs://m1")).to.be.revertedWithCustomError(
-        campaign,
-        "PreviousMilestoneNotWithdrawn"
-      );
+      await expect(
+        campaign.connect(creator).submitMilestone("ipfs://m1", PROOF_HASH)
+      ).to.be.revertedWithCustomError(campaign, "PreviousMilestoneNotWithdrawn");
     });
 
     it("refunds unreleased funds proportionally after partial milestone payout and cancellation", async function () {
@@ -416,14 +476,14 @@ describe("FundChain", function () {
       await pledgeAs(campaign, bob, parseFUSD(300));
 
       // Milestone 0 (20%) approved and withdrawn -> 200 FUSD released, 800 FUSD remains.
-      await campaign.connect(creator).submitMilestone("ipfs://m0");
+      await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
       await campaign.connect(alice).vote(true);
       await time.increase(SEVEN_DAYS + 1);
       await campaign.finalizeMilestone();
       await campaign.connect(creator).withdrawMilestone();
 
       // Milestone 1 rejected by majority -> Cancelled with 800 FUSD unreleased.
-      await campaign.connect(creator).submitMilestone("ipfs://m1");
+      await campaign.connect(creator).submitMilestone("ipfs://m1", PROOF_HASH);
       await campaign.connect(alice).vote(false);
       await campaign.connect(bob).vote(true);
       await time.increase(SEVEN_DAYS + 1);

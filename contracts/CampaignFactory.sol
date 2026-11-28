@@ -51,13 +51,23 @@ contract CampaignFactory is CampaignRegistry {
     ///      deployments share a single source of truth.
     function createCampaign(
         string calldata title,
+        string calldata description,
         uint256 goal,
         uint256 deadline,
         string[] calldata milestoneDescriptions,
         uint8[] calldata milestonePercentages
     ) external returns (address campaign) {
         campaign = address(
-            new Campaign(token, msg.sender, title, goal, deadline, milestoneDescriptions, milestonePercentages)
+            new Campaign(
+                token,
+                msg.sender,
+                title,
+                description,
+                goal,
+                deadline,
+                milestoneDescriptions,
+                milestonePercentages
+            )
         );
         _register(campaign, msg.sender, title, goal, deadline);
     }

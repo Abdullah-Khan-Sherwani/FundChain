@@ -14,4 +14,4 @@ Inherits all rules from root `AGENTS.md`.
 - Solidity `0.8.24` with `viaIR: true` and optimizer (`runs: 200`).
 - All state-changing external functions in `CampaignCore` use `nonReentrant` and Checks-Effects-Interactions.
 - Pull-over-push refunds (`claimRefund`) and milestone withdrawals (`withdrawMilestone`); never loop over contributors.
-- Keep `Campaign.sol` external ABI (`currentState`, `getMilestones`, `getSummary`, `pledges`, `refundClaimed`, `hasVoted`, etc.) stable for `frontend/`.
+- Keep `Campaign.sol` and `CampaignFactory.sol` external ABIs (`createCampaign`, `submitMilestone`, `extendVoting`, `finalizeMilestone`, `getMilestones`, `getSummary`, `contributorCount`, `currentState`, `pledges`, `refundClaimed`, `hasVoted`) aligned with `docs/PLAN.md`.

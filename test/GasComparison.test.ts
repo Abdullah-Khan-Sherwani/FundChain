@@ -6,6 +6,20 @@ describe("Gas Benchmarks & EIP-1167 Clone Comparison", function () {
   const ONE_DAY = 86400;
   const SEVEN_DAYS = 7 * ONE_DAY;
   const parseFUSD = (n: number) => ethers.parseUnits(String(n), 18);
+  const PROOF_HASH = ethers.keccak256(ethers.toUtf8Bytes("ipfs://clone-m0"));
+
+  it("validates CampaignCloneFactory constructor arguments", async function () {
+    const CloneFactory = await ethers.getContractFactory("CampaignCloneFactory");
+    await expect(
+      CloneFactory.deploy(ethers.ZeroAddress, ethers.ZeroAddress)
+    ).to.be.revertedWithCustomError(CloneFactory, "InvalidToken");
+
+    const Token = await ethers.getContractFactory("MockStablecoin");
+    const token = await Token.deploy();
+    await expect(
+      CloneFactory.deploy(await token.getAddress(), ethers.ZeroAddress)
+    ).to.be.revertedWithCustomError(CloneFactory, "InvalidImplementation");
+  });
 
   it("compares direct CampaignFactory vs EIP-1167 CampaignCloneFactory deployment gas", async function () {
     const [creator, alice] = await ethers.getSigners();
@@ -24,6 +38,7 @@ describe("Gas Benchmarks & EIP-1167 Clone Comparison", function () {
         await token.getAddress(),
         creator.address,
         "Locked",
+        "Locked description",
         parseFUSD(100),
         (await time.latest()) + ONE_DAY,
         ["A", "B"],
@@ -37,12 +52,12 @@ describe("Gas Benchmarks & EIP-1167 Clone Comparison", function () {
     const deadline = (await time.latest()) + 14 * ONE_DAY;
     const directTx = await directFactory
       .connect(creator)
-      .createCampaign("Direct Campaign", parseFUSD(1000), deadline, ["M1", "M2"], [40, 60]);
+      .createCampaign("Direct Campaign", "Direct desc", parseFUSD(1000), deadline, ["M1", "M2"], [40, 60]);
     const directReceipt = await directTx.wait();
 
     const cloneTx = await cloneFactory
       .connect(creator)
-      .createCampaign("Clone Campaign", parseFUSD(1000), deadline, ["M1", "M2"], [40, 60]);
+      .createCampaign("Clone Campaign", "Clone desc", parseFUSD(1000), deadline, ["M1", "M2"], [40, 60]);
     const cloneReceipt = await cloneTx.wait();
 
     const directGas = directReceipt!.gasUsed;
@@ -57,7 +72,7 @@ describe("Gas Benchmarks & EIP-1167 Clone Comparison", function () {
     await token.mint(alice.address, parseFUSD(1000));
     await token.connect(alice).approve(clones[0], parseFUSD(1000));
     await cloneCampaign.connect(alice).pledge(parseFUSD(1000));
-    await cloneCampaign.connect(creator).submitMilestone("ipfs://clone-m0");
+    await cloneCampaign.connect(creator).submitMilestone("ipfs://clone-m0", PROOF_HASH);
     await cloneCampaign.connect(alice).vote(true);
     await time.increase(SEVEN_DAYS + 1);
     await cloneCampaign.finalizeMilestone();

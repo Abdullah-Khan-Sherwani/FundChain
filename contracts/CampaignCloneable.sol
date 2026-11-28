@@ -15,11 +15,12 @@ contract CampaignCloneable is CampaignCore {
         address token_,
         address creator_,
         string calldata title_,
+        string calldata description_,
         uint256 goal_,
         uint256 deadline_,
         string[] calldata descriptions,
         uint8[] calldata percentages
     ) external {
-        _init(token_, creator_, title_, goal_, deadline_, descriptions, percentages);
+        _init(token_, creator_, title_, description_, goal_, deadline_, descriptions, percentages);
     }
 }

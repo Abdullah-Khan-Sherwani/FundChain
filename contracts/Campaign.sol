@@ -21,23 +21,26 @@ abstract contract CampaignCore is ReentrancyGuard {
 
     struct Milestone {
         string description;
-        string proof;
-        uint128 votesFor;
-        uint128 votesAgainst;
-        uint64 votingStart;
-        uint64 votingEnd;
         uint8 percentage;
+        string proof;
+        bytes32 proofHash;
+        uint64 votingDeadline;
+        uint256 votesFor;
+        uint256 votesAgainst;
+        bool extended;
         bool approved;
         bool withdrawn;
     }
 
     struct Summary {
         string title;
+        string description;
         address creator;
         address token;
         uint128 goal;
         uint64 deadline;
         uint128 totalPledged;
+        uint64 contributorCount;
         State state;
         uint8 milestoneCount;
         uint8 currentMilestone;
@@ -45,37 +48,41 @@ abstract contract CampaignCore is ReentrancyGuard {
 
     uint64 public constant VOTING_PERIOD = 7 days;
 
-    // --- slot 0 (packed) ---
+    // --- slot 0 (packed: 20 + 1 + 1 + 1 + 1 + 8 = 32 bytes) ---
     address public token;
     State private _state;
-    bool private _extended;
     bool private _votingActive;
     uint8 public currentMilestone;
-    // --- slot 1 ---
+    bool internal _initialized;
+    uint64 public contributorCount;
+    // --- slot 1 (packed: 20 + 8 = 28 bytes) ---
     address public creator;
     uint64 public deadline;
-    // --- slot 2 ---
+    // --- slot 2 (packed: 16 + 16 = 32 bytes) ---
     uint128 public goal;
     uint128 public totalPledged;
-    // --- slot 3 ---
+    // --- slot 3 (packed: 16 + 16 = 32 bytes) ---
     uint128 public released;
     uint128 public unreleasedAtCancel;
 
     string public title;
+    string public description;
     Milestone[] private _milestones;
 
     mapping(address account => uint128 amount) public pledges;
     mapping(address account => bool claimed) public refundClaimed;
     mapping(uint256 milestoneIdx => mapping(address voter => bool voted)) private _votes;
 
-    bool internal _initialized;
-
     event Pledged(address indexed contributor, uint256 amount, uint256 totalPledged);
-    event MilestoneSubmitted(uint8 indexed milestoneIdx, string proof, uint64 votingEnd);
+    event MilestoneSubmitted(
+        uint8 indexed milestoneIdx,
+        string proof,
+        bytes32 proofHash,
+        uint64 votingDeadline
+    );
     event Voted(uint8 indexed milestoneIdx, address indexed voter, bool approve, uint256 weight);
-    event VotingExtended(uint8 indexed milestoneIdx, uint64 newVotingEnd);
-    event MilestoneApproved(uint8 indexed milestoneIdx, uint256 votesFor, uint256 votesAgainst);
-    event MilestoneFailed(uint8 indexed milestoneIdx, uint256 votesFor, uint256 votesAgainst);
+    event VotingExtended(uint8 indexed milestoneIdx, uint64 newVotingDeadline);
+    event MilestoneFinalized(uint8 indexed milestoneIdx, bool approved);
     event CampaignCancelled(uint256 unreleased);
     event MilestoneWithdrawn(uint8 indexed milestoneIdx, uint256 amount);
     event RefundClaimed(address indexed contributor, uint256 amount);
@@ -104,6 +111,9 @@ abstract contract CampaignCore is ReentrancyGuard {
     error VotingStillOpen();
     error NotAContributor();
     error AlreadyVoted();
+    error QuorumAlreadyReached();
+    error VotingAlreadyExtended();
+    error QuorumNotReachedCanExtend();
     error MilestoneNotApproved();
     error AlreadyWithdrawn();
     error RefundNotAvailable();
@@ -119,6 +129,7 @@ abstract contract CampaignCore is ReentrancyGuard {
         address token_,
         address creator_,
         string memory title_,
+        string memory description_,
         uint256 goal_,
         uint256 deadline_,
         string[] memory descriptions,
@@ -142,12 +153,13 @@ abstract contract CampaignCore is ReentrancyGuard {
             _milestones.push(
                 Milestone({
                     description: descriptions[i],
+                    percentage: percentages[i],
                     proof: "",
+                    proofHash: bytes32(0),
+                    votingDeadline: 0,
                     votesFor: 0,
                     votesAgainst: 0,
-                    votingStart: 0,
-                    votingEnd: 0,
-                    percentage: percentages[i],
+                    extended: false,
                     approved: false,
                     withdrawn: false
                 })
@@ -162,6 +174,7 @@ abstract contract CampaignCore is ReentrancyGuard {
         token = token_;
         creator = creator_;
         title = title_;
+        description = description_;
         goal = uint128(goal_);
         deadline = uint64(deadline_);
     }
@@ -183,6 +196,11 @@ abstract contract CampaignCore is ReentrancyGuard {
 
         uint128 amt = _toUint128(amount);
         // Effects before the token interaction (CEI).
+        if (pledges[msg.sender] == 0) {
+            unchecked {
+                ++contributorCount;
+            }
+        }
         totalPledged += amt;
         pledges[msg.sender] += amt;
         emit Pledged(msg.sender, amount, totalPledged);
@@ -191,7 +209,7 @@ abstract contract CampaignCore is ReentrancyGuard {
     }
 
     /// @notice Creator records proof for the current milestone and opens its voting window.
-    function submitMilestone(string calldata proof) external nonReentrant onlyCreator {
+    function submitMilestone(string calldata proof, bytes32 proofHash) external nonReentrant onlyCreator {
         if (bytes(proof).length == 0) revert EmptyProof();
         if (currentMilestone >= _milestones.length) revert AllMilestonesSubmitted();
         if (_milestones[currentMilestone].approved) revert PreviousMilestoneNotWithdrawn();
@@ -201,22 +219,20 @@ abstract contract CampaignCore is ReentrancyGuard {
         if (_state != State.Active) revert CampaignNotActive();
 
         // Voting weight is frozen from here on: `pledge` requires the Funding state.
-        _extended = false;
-
         Milestone storage milestone = _milestones[currentMilestone];
         milestone.proof = proof;
-        milestone.votingStart = uint64(block.timestamp);
-        milestone.votingEnd = uint64(block.timestamp + VOTING_PERIOD);
+        milestone.proofHash = proofHash;
+        milestone.votingDeadline = uint64(block.timestamp + VOTING_PERIOD);
         _votingActive = true;
 
-        emit MilestoneSubmitted(currentMilestone, proof, milestone.votingEnd);
+        emit MilestoneSubmitted(currentMilestone, proof, proofHash, milestone.votingDeadline);
     }
 
     /// @notice Cast a pledge-weighted vote on the current milestone.
     function vote(bool approve) external nonReentrant {
         if (!_votingActive) revert VotingNotOpen();
         Milestone storage milestone = _milestones[currentMilestone];
-        if (block.timestamp > milestone.votingEnd) revert VotingClosed();
+        if (block.timestamp > milestone.votingDeadline) revert VotingClosed();
 
         uint128 weight = pledges[msg.sender];
         if (weight == 0) revert NotAContributor();
@@ -231,32 +247,44 @@ abstract contract CampaignCore is ReentrancyGuard {
         emit Voted(currentMilestone, msg.sender, approve, weight);
     }
 
-    /// @notice Close the current vote. Extends once on missing quorum, otherwise approves or cancels.
+    /// @notice Extend the voting window once by 7 days if quorum was not reached.
+    function extendVoting() external nonReentrant {
+        if (!_votingActive) revert VotingNotOpen();
+        Milestone storage milestone = _milestones[currentMilestone];
+        if (block.timestamp <= milestone.votingDeadline) revert VotingStillOpen();
+        if (milestone.extended) revert VotingAlreadyExtended();
+
+        uint256 totalVotesCast = milestone.votesFor + milestone.votesAgainst;
+        if (totalVotesCast * 2 >= totalPledged) revert QuorumAlreadyReached();
+
+        milestone.extended = true;
+        milestone.votingDeadline = uint64(block.timestamp + VOTING_PERIOD);
+        emit VotingExtended(currentMilestone, milestone.votingDeadline);
+    }
+
+    /// @notice Close the current vote after its window ends. Approves if quorum and majority pass;
+    ///         cancels if majority fails or quorum is still missing after extension.
     function finalizeMilestone() external nonReentrant {
         if (!_votingActive) revert VotingNotOpen();
         Milestone storage milestone = _milestones[currentMilestone];
-        if (block.timestamp <= milestone.votingEnd) revert VotingStillOpen();
+        if (block.timestamp <= milestone.votingDeadline) revert VotingStillOpen();
 
-        uint128 cast = milestone.votesFor + milestone.votesAgainst;
-        bool quorumReached = uint256(cast) * 2 >= totalPledged;
+        uint256 totalVotesCast = milestone.votesFor + milestone.votesAgainst;
+        bool quorumReached = totalVotesCast * 2 >= totalPledged;
 
-        if (!quorumReached) {
-            if (!_extended) {
-                _extended = true;
-                milestone.votingEnd = uint64(block.timestamp + VOTING_PERIOD);
-                emit VotingExtended(currentMilestone, milestone.votingEnd);
-                return;
-            }
-            _failMilestone(milestone);
-            return;
+        if (!quorumReached && !milestone.extended) {
+            revert QuorumNotReachedCanExtend();
         }
 
-        if (milestone.votesFor > milestone.votesAgainst) {
+        _votingActive = false;
+        if (quorumReached && milestone.votesFor > milestone.votesAgainst) {
             milestone.approved = true;
-            _votingActive = false;
-            emit MilestoneApproved(currentMilestone, milestone.votesFor, milestone.votesAgainst);
+            emit MilestoneFinalized(currentMilestone, true);
         } else {
-            _failMilestone(milestone);
+            _state = State.Cancelled;
+            unreleasedAtCancel = totalPledged - released;
+            emit MilestoneFinalized(currentMilestone, false);
+            emit CampaignCancelled(unreleasedAtCancel);
         }
     }
 
@@ -322,11 +350,13 @@ abstract contract CampaignCore is ReentrancyGuard {
         return
             Summary({
                 title: title,
+                description: description,
                 creator: creator,
                 token: token,
                 goal: goal,
                 deadline: deadline,
                 totalPledged: totalPledged,
+                contributorCount: contributorCount,
                 state: currentState(),
                 milestoneCount: uint8(_milestones.length),
                 currentMilestone: currentMilestone
@@ -344,14 +374,6 @@ abstract contract CampaignCore is ReentrancyGuard {
         }
     }
 
-    function _failMilestone(Milestone storage milestone) private {
-        _votingActive = false;
-        _state = State.Cancelled;
-        unreleasedAtCancel = totalPledged - released;
-        emit MilestoneFailed(currentMilestone, milestone.votesFor, milestone.votesAgainst);
-        emit CampaignCancelled(unreleasedAtCancel);
-    }
-
     function _toUint128(uint256 value) private pure returns (uint128) {
         if (value > type(uint128).max) revert AmountOutOfRange();
         return uint128(value);
@@ -365,11 +387,12 @@ contract Campaign is CampaignCore {
         address token_,
         address creator_,
         string memory title_,
+        string memory description_,
         uint256 goal_,
         uint256 deadline_,
         string[] memory descriptions,
         uint8[] memory percentages
     ) {
-        _init(token_, creator_, title_, goal_, deadline_, descriptions, percentages);
+        _init(token_, creator_, title_, description_, goal_, deadline_, descriptions, percentages);
     }
 }

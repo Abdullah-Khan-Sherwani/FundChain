@@ -24,10 +24,15 @@ async function main() {
   await cloneFactory.waitForDeployment();
   const cloneFactoryAddr = await cloneFactory.getAddress();
 
-  console.log("MockStablecoin:      ", tokenAddr);
-  console.log("CampaignFactory:     ", factoryAddr);
-  console.log("CampaignCloneable:   ", implAddr);
-  console.log("CampaignCloneFactory:", cloneFactoryAddr);
+  console.log("\nDeployed Contracts:");
+  console.log("  MockStablecoin:      ", tokenAddr);
+  console.log("  CampaignFactory:     ", factoryAddr);
+  console.log("  CampaignCloneable:   ", implAddr);
+  console.log("  CampaignCloneFactory:", cloneFactoryAddr);
+
+  console.log("\nCopy into frontend/.env (or Vercel Environment Variables):");
+  console.log(`VITE_TOKEN_ADDRESS=${tokenAddr}`);
+  console.log(`VITE_FACTORY_ADDRESS=${factoryAddr}`);
 }
 
 main().catch((err) => {

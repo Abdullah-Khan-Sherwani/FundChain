@@ -25,6 +25,7 @@ contract CampaignCloneFactory is CampaignRegistry {
 
     function createCampaign(
         string calldata title,
+        string calldata description,
         uint256 goal,
         uint256 deadline,
         string[] calldata milestoneDescriptions,
@@ -35,6 +36,7 @@ contract CampaignCloneFactory is CampaignRegistry {
             token,
             msg.sender,
             title,
+            description,
             goal,
             deadline,
             milestoneDescriptions,

@@ -6,6 +6,7 @@ describe("Reentrancy Protection", function () {
   const ONE_DAY = 86400;
   const SEVEN_DAYS = 7 * ONE_DAY;
   const parseEVL = (n: number) => ethers.parseUnits(String(n), 18);
+  const PROOF_HASH = ethers.keccak256(ethers.toUtf8Bytes("ipfs://m0"));
 
   async function deployCampaignWithMaliciousToken(goal = parseEVL(1000)) {
     const [creator, contributor] = await ethers.getSigners();
@@ -18,6 +19,7 @@ describe("Reentrancy Protection", function () {
       await malicious.getAddress(),
       creator.address,
       "Reentrancy Target",
+      "Adversarial reentrancy test",
       goal,
       deadline,
       ["M1", "M2"],
@@ -50,7 +52,7 @@ describe("Reentrancy Protection", function () {
       parseEVL(1000)
     );
     await campaign.connect(contributor).pledge(parseEVL(1000));
-    await campaign.connect(creator).submitMilestone("ipfs://m0");
+    await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
     await campaign.connect(contributor).vote(false);
     await time.increase(SEVEN_DAYS + 1);
     await campaign.finalizeMilestone();
@@ -71,7 +73,7 @@ describe("Reentrancy Protection", function () {
       parseEVL(1000)
     );
     await campaign.connect(contributor).pledge(parseEVL(1000));
-    await campaign.connect(creator).submitMilestone("ipfs://m0");
+    await campaign.connect(creator).submitMilestone("ipfs://m0", PROOF_HASH);
     await campaign.connect(contributor).vote(true);
     await time.increase(SEVEN_DAYS + 1);
     await campaign.finalizeMilestone();

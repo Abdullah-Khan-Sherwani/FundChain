@@ -24,11 +24,15 @@ A React + Vite + `ethers.js` single-page app that connects directly to MetaMask 
 
 ## 1. Prerequisites & Installation
 
-Install [Node.js](https://nodejs.org/) (v18+ or v22+) and [MetaMask](https://metamask.io/) in your browser.
+Install [Node.js](https://nodejs.org/) (v18+ or v22+), [Python](https://www.python.org/) (3.11+), and [MetaMask](https://metamask.io/) in your browser.
 
 ```bash
-# Install contract & Hardhat dependencies (from repo root)
+# Install Solidity & Hardhat dependencies, then compile contracts (from repo root)
 npm install
+npx hardhat compile
+
+# Install Python test & deployment dependencies
+pip install -r requirements.txt
 
 # Install frontend dependencies
 cd frontend
@@ -36,17 +40,15 @@ npm install
 cd ..
 ```
 
-Run the test suite, coverage, and gas report:
+Run the Python test suite (`pytest` + `web3.py` against a local Hardhat node):
 
 ```bash
-npx hardhat test
-npx hardhat coverage
-npm run gas
+pytest -v
 ```
 
 ---
 
-## 2. Local Development (Hardhat + MetaMask)
+## 2. Local Development (Hardhat + Python + MetaMask)
 
 1. **Start a local Ethereum node** in Terminal 1:
    ```bash
@@ -56,7 +58,7 @@ npm run gas
 
 2. **Deploy the contracts** in Terminal 2:
    ```bash
-   npx hardhat run scripts/deploy.ts --network localhost
+   python scripts/deploy.py
    ```
    Copy the `VITE_TOKEN_ADDRESS` and `VITE_FACTORY_ADDRESS` printed in the terminal.
 
@@ -97,8 +99,9 @@ npm run gas
 
 2. **Deploy to Sepolia**:
    ```bash
-   npx hardhat run scripts/deploy.ts --network sepolia
+   python scripts/deploy.py
    ```
+   (`scripts/deploy.py` reads `SEPOLIA_RPC_URL` and `PRIVATE_KEY` from `.env`, or `RPC_URL` if set.)
    Save the printed `MockStablecoin`, `CampaignFactory`, `CampaignCloneable`, and `CampaignCloneFactory` addresses.
 
 3. **Verify on Etherscan**:

@@ -7,3 +7,7 @@ coverage.json
 dist/
 .env
 gas-report.txt
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc

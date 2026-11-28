@@ -2,29 +2,29 @@
 
 ## 1. Test Suite Summary
 
-Command: `npx hardhat test`  
-Result: **25 passing** (0 failing) across:
-- `test/FundChain.test.ts` (17 tests): `MockStablecoin`, `CampaignFactory` registry & validation, pledging & `contributorCount`, failed refunds, voting weight freeze, milestone submission (`proof` + `proofHash`), weighted voting, explicit `extendVoting()` once, quorum-not-reached guard, tie/majority failure, rounding-dust payout & completion, withdrawal guards, proportional cancellation refunds.
-- `test/GasComparison.test.ts` (4 tests): `CampaignCloneFactory` constructor validation, Direct vs EIP-1167 clone deployment gas, custom errors vs revert strings, packed vs unpacked storage slots.
-- `test/Reentrancy.test.ts` (4 tests): Adversarial `MaliciousToken` reentrancy attempts on `claimRefund()` (Failed & Cancelled), `withdrawMilestone()`, and `pledge()`.
+Command: `pytest -v` (using `web3.py` over JSON-RPC against a local `npx hardhat node`)  
+Result: **26 passing** (0 failing) across:
+- `tests/test_fundchain.py` (19 tests): `MockStablecoin`, `CampaignFactory` registry & validation, pledging & `contributorCount`, failed refunds, voting weight freeze, milestone submission (`proof` + `proofHash`), weighted voting, explicit `extendVoting()` once, quorum-not-reached guard, tie/majority failure, rounding-dust payout & completion, withdrawal guards, proportional cancellation refunds.
+- `tests/test_gas_comparison.py` (3 tests): `CampaignCloneFactory` constructor validation & Direct vs EIP-1167 clone deployment gas, packed vs unpacked storage slots, custom errors vs revert strings.
+- `tests/test_reentrancy.py` (4 tests): Adversarial `MaliciousToken` reentrancy attempts on `claimRefund()` (Failed & Cancelled), `withdrawMilestone()`, and `pledge()`.
 
 ### Scenario Matrix (Expected vs Actual)
 
 | # | Scenario | Expected | Actual | Status |
 |---|----------|----------|--------|--------|
-| 1 | `MockStablecoin` mint & faucet | `faucet()` mints 10,000 FUSD; `mint()` mints arbitrary amount | Verified in `FundChain.test.ts` | Pass |
-| 2 | Factory registration & isolation | Emits `CampaignCreated`, increments count, isolates state/funds/description | Verified in `FundChain.test.ts` | Pass |
+| 1 | `MockStablecoin` mint & faucet | `faucet()` mints 10,000 FUSD; `mint()` mints arbitrary amount | Verified in `test_fundchain.py` | Pass |
+| 2 | Factory registration & isolation | Emits `CampaignCreated`, increments count, isolates state/funds/description | Verified in `test_fundchain.py` | Pass |
 | 3 | Factory input validation | Reverts on zero goal, past deadline, empty title, `<2` or `>5` milestones, mismatch, `0%`, sum `!= 100` | Verified with custom errors | Pass |
-| 4 | Pledging, `contributorCount` & cutoff | Accepts valid pledges, counts unique contributors once; rejects `0` and post-deadline pledges | Verified in `FundChain.test.ts` | Pass |
-| 5 | Failed campaign full refund | `Failed` after deadline if `totalPledged < goal`; 100% pull refund; blocks double claim | Verified in `FundChain.test.ts` | Pass |
-| 6 | Voting weight freeze | `pledge()` reverts once `submitMilestone()` settles funding to `Active` | Verified in `FundChain.test.ts` | Pass |
-| 7 | Milestone submission guards | Creator-only, non-empty proof, stores `proof` & `proofHash`, requires funding settled & previous withdrawn | Verified in `FundChain.test.ts` | Pass |
-| 8 | Weighted contributor voting | Contributors only, one vote per milestone, weighted by pledge, bounded by 7-day window | Verified in `FundChain.test.ts` | Pass |
-| 9 | Quorum extension (once) | `finalizeMilestone()` reverts with `QuorumNotReachedCanExtend`; `extendVoting()` extends once by 7 days; passes if quorum+majority met, else `Cancelled` | Verified in `FundChain.test.ts` | Pass |
-| 10 | Tie / majority rejection | `votesFor <= votesAgainst` emits `MilestoneFinalized(idx, false)`, cancels campaign, locks `unreleasedAtCancel` | Verified in `FundChain.test.ts` | Pass |
-| 11 | Full completion & dust | Last milestone absorbs `totalPledged - released`; transitions to `Completed` | Verified in `FundChain.test.ts` | Pass |
-| 12 | Proportional cancel refund | Contributors claim `(pledge * unreleasedAtCancel) / totalPledged` after partial payout | Verified in `FundChain.test.ts` | Pass |
-| 13 | Reentrancy protection | `MaliciousToken` callbacks revert with `ReentrancyGuardReentrantCall`; 0 extra tokens drained | Verified in `Reentrancy.test.ts` | Pass |
+| 4 | Pledging, `contributorCount` & cutoff | Accepts valid pledges, counts unique contributors once; rejects `0` and post-deadline pledges | Verified in `test_fundchain.py` | Pass |
+| 5 | Failed campaign full refund | `Failed` after deadline if `totalPledged < goal`; 100% pull refund; blocks double claim | Verified in `test_fundchain.py` | Pass |
+| 6 | Voting weight freeze | `pledge()` reverts once `submitMilestone()` settles funding to `Active` | Verified in `test_fundchain.py` | Pass |
+| 7 | Milestone submission guards | Creator-only, non-empty proof, stores `proof` & `proofHash`, requires funding settled & previous withdrawn | Verified in `test_fundchain.py` | Pass |
+| 8 | Weighted contributor voting | Contributors only, one vote per milestone, weighted by pledge, bounded by 7-day window | Verified in `test_fundchain.py` | Pass |
+| 9 | Quorum extension (once) | `finalizeMilestone()` reverts with `QuorumNotReachedCanExtend`; `extendVoting()` extends once by 7 days; passes if quorum+majority met, else `Cancelled` | Verified in `test_fundchain.py` | Pass |
+| 10 | Tie / majority rejection | `votesFor <= votesAgainst` emits `MilestoneFinalized(idx, false)`, cancels campaign, locks `unreleasedAtCancel` | Verified in `test_fundchain.py` | Pass |
+| 11 | Full completion & dust | Last milestone absorbs `totalPledged - released`; transitions to `Completed` | Verified in `test_fundchain.py` | Pass |
+| 12 | Proportional cancel refund | Contributors claim `(pledge * unreleasedAtCancel) / totalPledged` after partial payout | Verified in `test_fundchain.py` | Pass |
+| 13 | Reentrancy protection | `MaliciousToken` callbacks revert with `ReentrancyGuardReentrantCall`; 0 extra tokens drained | Verified in `test_reentrancy.py` | Pass |
 
 ## 2. Code Coverage (`solidity-coverage` v0.8.17)
 
